@@ -52,3 +52,17 @@ body.comesy-admin .ui-import-job-actions{display:grid;gap:8px}
 body.comesy-admin .ui-import-job-actions>a{font-size:12px;text-align:center}
 @media(max-width:1050px){body.comesy-admin .ui-import-report-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:767px){body.comesy-admin .ui-import-report-panel{padding:14px}body.comesy-admin .ui-import-report-table th,body.comesy-admin .ui-import-report-table td{padding:8px}body.comesy-admin .ui-import-truncate{max-width:145px}body.comesy-admin .ui-import-stat{padding:13px}body.comesy-admin .ui-import-stat strong{font-size:20px}}
+
+/* Import report: keep long URLs and tabular data within the mobile canvas. */
+body.comesy-admin .ui-imports-page .ui-page-heading,
+body.comesy-admin .ui-imports-page .ui-page-actions,
+body.comesy-admin .ui-import-stat{min-width:0;max-width:100%}
+body.comesy-admin .ui-imports-page .ui-page-description,
+body.comesy-admin .ui-import-stat span{overflow-wrap:anywhere}
+body.comesy-admin .ui-import-report-panel .ui-table-wrap{display:block;width:100%;max-width:100%;min-width:0;overflow-x:auto}
+body.comesy-admin .ui-import-report-table{min-width:460px}
+@media(max-width:767px){
+ body.comesy-admin .ui-imports-page .ui-page-actions{display:flex;flex-wrap:wrap;width:100%;gap:8px}
+ body.comesy-admin .ui-imports-page .ui-page-actions .ui-btn{max-width:100%;min-width:0;white-space:normal;overflow-wrap:anywhere;text-align:center}
+}
+@media(max-width:360px){body.comesy-admin .ui-import-report-grid{grid-template-columns:minmax(0,1fr)}}
