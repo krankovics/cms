@@ -19,7 +19,7 @@ if(!$job){http_response_code(404);exit('Nem található importfeladat.');}
 
 require_once __DIR__.'/app/report-db.php';
 $format=(string)($_GET['format']??'');
-$lock=null;
+$lock=null;$reportError=null;
 try{
  $lock=cms_report_lock($pdo);$budget=new CMS_Report_Budget();
  $pdo->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');$pdo->exec('SET TRANSACTION READ ONLY');$pdo->beginTransaction();
@@ -37,8 +37,9 @@ try{
  if($pdo->inTransaction())$pdo->rollBack();
  error_log('comesy import-report: '.substr($e->getMessage(),0,500));
  http_response_code(503);
- exit($e instanceof CMS_Report_Busy?'Már fut egy riport. Kérjük, próbáld később.':($e instanceof CMS_Report_Limit?'Az importjelentés túl nagy a biztonságos szinkron feldolgozáshoz.':'Az importjelentés átmenetileg nem elérhető.'));
+ $reportError=$e instanceof CMS_Report_Busy?'Már fut egy riport. Kérjük, próbáld később.':($e instanceof CMS_Report_Limit?'Az importjelentés túl nagy a biztonságos szinkron feldolgozáshoz.':'Az importjelentés átmenetileg nem elérhető.');
 }finally{if($lock!==null)cms_report_unlock($pdo,$lock);}
+if($reportError!==null)exit($reportError);
 
 if($format==='url-map'){
  // Proposals only: never mark these as active redirects.

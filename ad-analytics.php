@@ -20,13 +20,16 @@ try{
  $q=$pdo->prepare("SELECT DATE(created_at) event_day,COUNT(*) requests,COUNT(rendered_at) renders,COUNT(viewable_at) viewable,COUNT(clicked_at) clicks FROM ad_serves WHERE site_id=? AND created_at>=? GROUP BY DATE(created_at) ORDER BY event_day");
  $q->execute([$site,$range]);$delivery=$q->fetchAll();
  foreach($delivery as $d){$daily[$d['event_day']]=['date'=>$d['event_day'],'requests'=>(int)$d['requests'],'renders'=>(int)$d['renders'],'viewable'=>(int)$d['viewable'],'clicks'=>(int)$d['clicks'],'pageviews'=>0];}
- [$zones,$creatives]=cms_report_ad_dimensions($pdo,$site,$range,$budget);
+ if(!$csv)[$zones,$creatives]=cms_report_ad_dimensions($pdo,$site,$range,$budget);
  $q=$pdo->prepare("SELECT event_date,SUM(pageviews) pageviews,SUM(engaged_views) engaged,SUM(engaged_seconds) seconds FROM cms_page_analytics_daily WHERE site_id=? AND event_date>=DATE(?) GROUP BY event_date ORDER BY event_date");
  $q->execute([$site,$range]);$siteViews=$q->fetchAll();
  foreach($siteViews as $v){$d=$v['event_date'];if(!isset($daily[$d]))$daily[$d]=['date'=>$d,'requests'=>0,'renders'=>0,'viewable'=>0,'clicks'=>0,'pageviews'=>0];$daily[$d]['pageviews']=(int)$v['pageviews'];$summary['engaged']+=(int)$v['engaged'];$summary['seconds']+=(int)$v['seconds'];}
  ksort($daily);
- $q=$pdo->prepare("SELECT page_path,page_kind,SUM(pageviews) pageviews,SUM(engaged_views) engaged FROM cms_page_analytics_daily WHERE site_id=? AND event_date>=DATE(?) GROUP BY page_path,page_kind ORDER BY pageviews DESC LIMIT 20");
- $q->execute([$site,$range]);$topPages=$q->fetchAll();
+ if(!$csv){
+  $budget->check();
+  $q=$pdo->prepare("SELECT page_path,page_kind,SUM(pageviews) pageviews,SUM(engaged_views) engaged FROM cms_page_analytics_daily WHERE site_id=? AND event_date>=DATE(?) GROUP BY page_path,page_kind ORDER BY pageviews DESC LIMIT 20");
+  $q->execute([$site,$range]);$topPages=$q->fetchAll();
+ }
  foreach($daily as $v)foreach(['requests','renders','viewable','clicks','pageviews'] as $k)$summary[$k]+=(int)$v[$k];
  $budget->check();$pdo->commit();
 }catch(Throwable $e){
@@ -52,7 +55,7 @@ if($csv){
 <div class="ui-page-actions"><a class="ui-btn ui-btn-secondary" href="/ads.php?site_id=<?=$site?>">Hirdetésadmin ↗</a><a class="ui-btn ui-btn-secondary" href="/ad-analytics.php?site_id=<?=$site?>&amp;days=<?=$days?>&amp;export=csv">CSV export ↧</a></div></header>
 <?php if($error):?><p class="ui-notice error" role="alert"><?=h($error)?></p><?php endif;?>
 <form method="get" class="ui-analytics-filter"><label>Webhely<select name="site_id"><?php foreach($sites as $s):if(!in_array((int)$s['id'],$allowed,true))continue;?><option value="<?=(int)$s['id']?>" <?=(int)$s['id']===$site?'selected':''?>><?=h($s['name'])?></option><?php endforeach;?></select></label><label>Időszak<select name="days"><?php foreach([7,30,90] as $d):?><option value="<?=$d?>" <?=$d===$days?'selected':''?>>Elmúlt <?=$d?> nap</option><?php endforeach;?></select></label><button class="ui-btn ui-btn-primary" type="submit">Szűrés</button></form>
-<div class="ui-analytics-kpi">
+<?php if(!$error):?><div class="ui-analytics-kpi">
 <?php foreach([['Pageview',$summary['pageviews']],['Hirdetéskérés',$summary['requests']],['Render',$summary['renders']],['Viewable (becslés)',$summary['viewable']],['Kattintás',$summary['clicks']]] as [$label,$value]):?><article class="ui-analytics-kpi-card"><span><?=h($label)?></span><strong><?=$num($value)?></strong></article><?php endforeach;?></div>
 <div class="ui-analytics-rate"><article><strong><?=$rate($summary['renders'],$summary['requests'])?></strong><span>Render arány / kiszolgált kérés</span></article>
 <article><strong><?=$rate($summary['viewable'],$summary['renders'])?></strong><span>Közelítő viewability / render</span></article>
@@ -71,4 +74,4 @@ if($csv){
 <section class="ui-panel"><h2>Kreatívok és kampányok</h2><div class="ui-analytics-scroll"><table><thead><tr><th>Kreatív</th><th>Kampány / zóna</th><th>Típus</th><th>Kérés</th><th>Render</th><th>Viewable</th><th>Kattintás</th></tr></thead><tbody>
 <?php foreach($creatives as $cr):?><tr><td><?=h($cr['name'])?></td><td><?=h($cr['campaign_name'])?><small><?=h($cr['zone_code'])?></small></td><td><?=h($cr['format']==='code'?'Hirdetési kód':'Kép')?></td><td><?=$num($cr['requests'])?></td><td><?=$num($cr['renders'])?></td><td><?=$num($cr['viewable'])?></td><td><?=$num($cr['clicks'])?></td></tr><?php endforeach;?></tbody></table></div></section>
 <p class="ui-analytics-note">A pageview nem egyedi látogató vagy munkamenet. Az ad request nem látható megjelenés. A viewability közelítés, nem akkreditált mérés. A külső kódokon belüli kattintást a CMS nem látja. Személyes azonosító, IP-cím vagy cookie nem kerül az analitikai táblákba. Az adatszolgáltatás az éles, nem előnézeti oldalakra vonatkozik.</p>
-</main></body></html>
+<?php endif;?></main></body></html>
