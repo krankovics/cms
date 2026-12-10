@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require __DIR__.'/app/bootstrap.php';
 require __DIR__.'/app/ad-actions.php';
+require_once __DIR__.'/app/report-db.php';
 $u=require_user();$pdo=db();
 $allowed=ad_manage_sites($pdo,$u);
 if(!$allowed){http_response_code(403);exit('Nincs analitikai hozzáférés.');}
@@ -12,14 +13,14 @@ $csv=($_GET['export']??'')==='csv';
 $sites=$pdo->query('SELECT id,name FROM sites ORDER BY name')->fetchAll();
 $range=gmdate('Y-m-d',time()-($days-1)*86400).' 00:00:00';
 $error='';$daily=[];$zones=[];$creatives=[];$topPages=[];$siteViews=[];$summary=['requests'=>0,'renders'=>0,'viewable'=>0,'clicks'=>0,'pageviews'=>0,'engaged'=>0,'seconds'=>0];
+$lock=null;
 try{
+ $lock=cms_report_lock($pdo);$budget=new CMS_Report_Budget();
+ $pdo->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');$pdo->exec('SET TRANSACTION READ ONLY');$pdo->beginTransaction();
  $q=$pdo->prepare("SELECT DATE(created_at) event_day,COUNT(*) requests,COUNT(rendered_at) renders,COUNT(viewable_at) viewable,COUNT(clicked_at) clicks FROM ad_serves WHERE site_id=? AND created_at>=? GROUP BY DATE(created_at) ORDER BY event_day");
  $q->execute([$site,$range]);$delivery=$q->fetchAll();
  foreach($delivery as $d){$daily[$d['event_day']]=['date'=>$d['event_day'],'requests'=>(int)$d['requests'],'renders'=>(int)$d['renders'],'viewable'=>(int)$d['viewable'],'clicks'=>(int)$d['clicks'],'pageviews'=>0];}
- $q=$pdo->prepare("SELECT z.name,z.code,COUNT(s.token) requests,COUNT(s.rendered_at) renders,COUNT(s.viewable_at) viewable,COUNT(s.clicked_at) clicks FROM ad_zones z LEFT JOIN ad_serves s ON s.zone_id=z.id AND s.created_at>=? WHERE z.site_id=? GROUP BY z.id,z.name,z.code ORDER BY requests DESC,z.name");
- $q->execute([$range,$site]);$zones=$q->fetchAll();
- $q=$pdo->prepare("SELECT cr.name,c.name campaign_name,z.code zone_code,COALESCE(cc.format,'image') format,COUNT(s.token) requests,COUNT(s.rendered_at) renders,COUNT(s.viewable_at) viewable,COUNT(s.clicked_at) clicks FROM ad_creatives cr JOIN ad_campaigns c ON c.id=cr.campaign_id JOIN ad_zones z ON z.id=cr.zone_id LEFT JOIN ad_code_creatives cc ON cc.creative_id=cr.id LEFT JOIN ad_serves s ON s.creative_id=cr.id AND s.created_at>=? WHERE c.site_id=? GROUP BY cr.id,cr.name,c.name,z.code,cc.format ORDER BY requests DESC,cr.name LIMIT 100");
- $q->execute([$range,$site]);$creatives=$q->fetchAll();
+ [$zones,$creatives]=cms_report_ad_dimensions($pdo,$site,$range,$budget);
  $q=$pdo->prepare("SELECT event_date,SUM(pageviews) pageviews,SUM(engaged_views) engaged,SUM(engaged_seconds) seconds FROM cms_page_analytics_daily WHERE site_id=? AND event_date>=DATE(?) GROUP BY event_date ORDER BY event_date");
  $q->execute([$site,$range]);$siteViews=$q->fetchAll();
  foreach($siteViews as $v){$d=$v['event_date'];if(!isset($daily[$d]))$daily[$d]=['date'=>$d,'requests'=>0,'renders'=>0,'viewable'=>0,'clicks'=>0,'pageviews'=>0];$daily[$d]['pageviews']=(int)$v['pageviews'];$summary['engaged']+=(int)$v['engaged'];$summary['seconds']+=(int)$v['seconds'];}
@@ -27,7 +28,14 @@ try{
  $q=$pdo->prepare("SELECT page_path,page_kind,SUM(pageviews) pageviews,SUM(engaged_views) engaged FROM cms_page_analytics_daily WHERE site_id=? AND event_date>=DATE(?) GROUP BY page_path,page_kind ORDER BY pageviews DESC LIMIT 20");
  $q->execute([$site,$range]);$topPages=$q->fetchAll();
  foreach($daily as $v)foreach(['requests','renders','viewable','clicks','pageviews'] as $k)$summary[$k]+=(int)$v[$k];
-}catch(PDOException $e){error_log('comesy ad-analytics: '.$e->getMessage());$error='A részletes statisztikai táblák még nem elérhetők. Futtasd az adatbázis-migrációt.';}
+ $budget->check();$pdo->commit();
+}catch(Throwable $e){
+ if($pdo->inTransaction())$pdo->rollBack();
+ error_log('comesy ad-analytics: '.substr($e->getMessage(),0,500));
+ $error=$e instanceof CMS_Report_Busy?'Már fut egy riport. Kérjük, próbáld később.':($e instanceof CMS_Report_Limit?'A riport túl nagy. Válassz rövidebb időszakot.':'Az analitika átmenetileg nem elérhető.');
+ $daily=$zones=$creatives=$topPages=$siteViews=[];$summary=array_fill_keys(array_keys($summary),0);
+ http_response_code(503);
+}finally{if($lock!==null)cms_report_unlock($pdo,$lock);}
 $rate=static fn(int $a,int $b):string=>$b>0?number_format(100*$a/$b,1,',',' ').'%':'—';
 $num=static fn($v):string=>number_format((int)$v,0,',',' ');
 if($csv){

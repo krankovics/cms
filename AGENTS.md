@@ -1,0 +1,2 @@
+# Database safety for shared hosting
+Prefer bounded indexed single-table reads; fetch related metadata by primary keys. Do not join large event tables or wide TEXT/JSON payloads. Preserve authorized site/job scope, metrics and export semantics. Serialize expensive reports, enforce statement/time/memory budgets, and fail closed without partial exports. Never repeat timed-out production queries or run bulk migrations/maintenance without capacity checks and backups. Test on representative isolated MariaDB data and review EXPLAIN before deployment.
