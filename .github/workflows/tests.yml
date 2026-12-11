@@ -84,3 +84,38 @@ jobs:
           name: comesy-admin-ui-preview
           path: ui-preview/*.png
           if-no-files-found: ignore
+
+  mariadb-report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      mariadb:
+        image: mariadb:11.4
+        env:
+          MARIADB_ROOT_PASSWORD: fixture-only
+          MARIADB_DATABASE: comesy_report_test
+        ports:
+          - 3306:3306
+        options: --health-cmd="healthcheck.sh --connect --innodb_initialized" --health-interval=5s --health-timeout=5s --health-retries=20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pdo_mysql
+          coverage: none
+      - name: Load isolated fixture and inspect MariaDB plans
+        run: |
+          set -o pipefail
+          for schema in schema content ads ads-advanced import import-metrics; do
+            docker exec -i "${{ job.services.mariadb.id }}" mariadb -uroot -pfixture-only comesy_report_test < "database/$schema.sql"
+          done
+          docker exec -i "${{ job.services.mariadb.id }}" mariadb -uroot -pfixture-only comesy_report_test < tests/report-db-fixture.sql | tee plans.txt
+      - name: Verify actual report parity
+        run: |
+          set -o pipefail
+          php tests/report-db-mariadb.php | tee -a plans.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cms-report-mariadb-plans
+          path: plans.txt

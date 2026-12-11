@@ -2,7 +2,7 @@ import {chromium} from 'playwright-core';
 import assert from 'node:assert/strict';
 const browser=await chromium.launch({headless:true,executablePath:'/usr/bin/google-chrome',args:['--no-sandbox']});
 const base='http://127.0.0.1:8765';
-const routes=['/','/articles.php','/editor.php','/taxonomy.php','/taxonomy.php?type=tag','/media.php','/sites.php','/site-manage.php?site_id=1&tab=menu','/site-manage.php?site_id=1&tab=appearance','/users.php','/site-permissions.php','/profile.php','/settings.php','/migrate.php','/ads.php','/imports.php','/builder.php','/audit.php','/import-report.php?site_id=1&job_id=1'];
+const routes=['/','/articles.php','/editor.php','/taxonomy.php','/taxonomy.php?type=tag','/media.php','/sites.php','/site-manage.php?site_id=1&tab=menu','/site-manage.php?site_id=1&tab=appearance','/users.php','/site-permissions.php','/profile.php','/settings.php','/migrate.php','/ads.php','/ad-analytics.php?site_id=1&days=7','/imports.php','/builder.php','/audit.php','/import-report.php?site_id=1&job_id=1'];
 try{
  const page=await browser.newPage({viewport:{width:390,height:844}});
  await page.goto(base+'/login.php');
@@ -24,6 +24,12 @@ try{
    assert.equal(await page.locator('main h1').count()>0,true,route+' title');
    const overflow=await page.evaluate(()=>document.documentElement.scrollWidth-innerWidth);
    assert(overflow<=2,route+' horizontal overflow '+overflow+'px at '+width);
+   if(route.startsWith('/import-report.php')){
+    const table=await page.locator('.ui-import-report-panel .ui-table-wrap').evaluate(el=>({width:el.clientWidth,scrollWidth:el.scrollWidth,overflow:getComputedStyle(el).overflowX}));
+    assert(['auto','scroll'].includes(table.overflow),'Import report table must scroll within its own container');
+    if(width===320)assert(table.scrollWidth>table.width,'Narrow screen table should remain readable by local scrolling');
+   }
+
    // Shared native dropdown presentation must work on every module.
    const selects=page.locator('main select:not([multiple]):not([size]):not(.ql-header):visible');
    if(await selects.count()){

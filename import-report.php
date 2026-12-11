@@ -17,50 +17,39 @@ $q=$pdo->prepare('SELECT id,site_id,source_url,mode,status,max_items,created_at,
 $q->execute([$jobId,$site]);$job=$q->fetch();
 if(!$job){http_response_code(404);exit('Nem található importfeladat.');}
 
-$statsSql="SELECT COUNT(*) total,
- SUM(i.status='completed') completed, SUM(i.status='skipped') skipped,
- SUM(i.status='failed') failed, SUM(i.status='pending') pending,
- SUM(i.status='processing') processing,
- COALESCE(SUM(m.response_bytes),0) total_bytes,
- COALESCE(SUM(m.duration_ms),0) total_ms,
- COALESCE(SUM(m.block_count),0) total_blocks,
- COALESCE(SUM(m.image_count),0) total_images,
- COALESCE(SUM(m.link_count),0) total_links,
- SUM(m.item_id IS NOT NULL) measured,
- SUM(m.result='retry') retried,
- SUM(JSON_LENGTH(m.quality_flags)>0) quality_issues,
- SUM(i.task_type='article') articles,
- SUM(i.task_type='discover') discovery
- FROM import_items i LEFT JOIN import_item_metrics m ON m.item_id=i.id
- WHERE i.job_id=? AND i.site_id=?";
-$q=$pdo->prepare($statsSql);$q->execute([$jobId,$site]);$stats=$q->fetch()?:[];
-$q=$pdo->prepare("SELECT kind,status,COUNT(*) total FROM import_asset_refs WHERE site_id=? AND article_id IN (SELECT article_id FROM import_items WHERE job_id=? AND article_id IS NOT NULL) GROUP BY kind,status");
-$q->execute([$site,$jobId]);$references=$q->fetchAll();
-$q=$pdo->prepare("SELECT i.id,i.source_url,i.task_type,i.status,i.attempts,i.article_id,i.last_error,
- m.result,m.response_bytes,m.duration_ms,m.block_count,m.image_count,m.link_count,m.quality_flags
- FROM import_items i LEFT JOIN import_item_metrics m ON m.item_id=i.id
- WHERE i.job_id=? AND i.site_id=? ORDER BY i.id DESC LIMIT 100");
-$q->execute([$jobId,$site]);$sample=$q->fetchAll();
+require_once __DIR__.'/app/report-db.php';
+$format=(string)($_GET['format']??'');
+$lock=null;$reportError=null;
+try{
+ $lock=cms_report_lock($pdo);$budget=new CMS_Report_Budget();
+ $pdo->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');$pdo->exec('SET TRANSACTION READ ONLY');$pdo->beginTransaction();
+ if($format==='url-map'){
+  $articleIds=cms_report_import_article_ids($pdo,$site,$jobId,$budget);
+  $urlRows=cms_report_import_url_map($pdo,$site,$articleIds,$budget);
+ }elseif($format==='csv'){
+  $sample=cms_report_import_sample($pdo,$site,$jobId);
+ }else{
+  [$stats,$references]=cms_report_import_summary($pdo,$site,$jobId,$budget);
+  $sample=cms_report_import_sample($pdo,$site,$jobId);
+ }
+ $budget->check();$pdo->commit();
+}catch(Throwable $e){
+ if($pdo->inTransaction())$pdo->rollBack();
+ error_log('comesy import-report: '.substr($e->getMessage(),0,500));
+ http_response_code(503);
+ $reportError=$e instanceof CMS_Report_Busy?'Már fut egy riport. Kérjük, próbáld később.':($e instanceof CMS_Report_Limit?'Az importjelentés túl nagy a biztonságos szinkron feldolgozáshoz.':'Az importjelentés átmenetileg nem elérhető.');
+}finally{if($lock!==null)cms_report_unlock($pdo,$lock);}
+if($reportError!==null)exit($reportError);
 
-if(($_GET['format']??'')==='url-map'){
- // Proposals only: the public demo currently disables indexing and is not a
- // verified frontend domain. Never mark these as active 301 redirects.
- $q=$pdo->prepare('SELECT m.source_url,a.slug,a.status,s.slug site_slug
-   FROM import_article_map m
-   JOIN articles a ON a.id=m.article_id AND a.site_id=m.site_id
-   JOIN sites s ON s.id=m.site_id
-   WHERE m.site_id=? AND EXISTS(
-     SELECT 1 FROM import_items i
-     WHERE i.job_id=? AND i.site_id=m.site_id AND i.article_id=m.article_id
-   ) ORDER BY m.id DESC LIMIT 1000');
- $q->execute([$site,$jobId]);
+if($format==='url-map'){
+ // Proposals only: never mark these as active redirects.
  header('Content-Type: text/csv; charset=utf-8');
  header('Content-Disposition: attachment; filename="comesy-url-proposals-'.$jobId.'.csv"');
  header('Cache-Control: no-store, private');
  $out=fopen('php://output','w');
- fprintf($out,"\\xEF\\xBB\\xBF");
+ fwrite($out,"\xEF\xBB\xBF");
  fputcsv($out,['source_url','suggested_path','article_status','redirect_ready','notes'],';','"','');
- while($item=$q->fetch()){
+ foreach($urlRows as $item){
   $path='/public.php?site='.rawurlencode($item['site_slug']).'&article='.rawurlencode($item['slug']);
   $src=(string)$item['source_url'];
   if(preg_match('/^[\\s]*[=+@\\-]/u',$src))$src="'".$src;
@@ -90,7 +79,7 @@ function irn(int|float|null $value):string{return number_format((float)$value,0,
 function irpct(float $numerator,float $denominator):string{return $denominator>0?number_format(100*$numerator/$denominator,1,',',' '):'0,0';}
 $done=(int)($stats['completed']??0)+(int)($stats['skipped']??0)+(int)($stats['failed']??0);
 $total=(int)($stats['total']??0);
-?><!doctype html><html lang="hu"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Importminőség | comesy</title><link rel="stylesheet" href="/assets/ui.css"><link rel="stylesheet" href="/assets/imports.css"><script src="/assets/ui.js" defer></script></head><body><?php require __DIR__.'/app/header.php';?>
+?><!doctype html><html lang="hu"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Importminőség | comesy</title><link rel="stylesheet" href="/assets/ui.css"><link rel="stylesheet" href="/assets/imports.css?v=2"><script src="/assets/ui.js" defer></script></head><body><?php require __DIR__.'/app/header.php';?>
 <main class="ui-page ui-imports-page" id="main-content">
 <header class="ui-page-header"><div class="ui-page-heading"><p class="ui-eyebrow">Tartalommigráció · #<?=$jobId?></p><h1 class="ui-page-title">Importminőség és erőforrások</h1><p class="ui-page-description"><?=h($job['source_url'])?> · <?=h($job['status'])?></p></div>
 <div class="ui-page-actions"><a href="/imports.php?site_id=<?=$site?>&amp;job_id=<?=$jobId?>" class="ui-btn ui-btn-secondary">Vissza az importhoz</a><a class="ui-btn ui-btn-primary" href="/import-report.php?site_id=<?=$site?>&amp;job_id=<?=$jobId?>&amp;format=csv">Utolsó 100 tétel CSV</a><a class="ui-btn ui-btn-secondary" href="/import-report.php?site_id=<?=$site?>&amp;job_id=<?=$jobId?>&amp;format=url-map">URL-átirányítási javaslatok CSV</a></div></header>
